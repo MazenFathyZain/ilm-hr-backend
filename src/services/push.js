@@ -31,8 +31,24 @@ async function firebaseTransport() {
       tokens,
       notification: { title, body },
       data,
-      android: { priority: 'high', notification: { channelId: 'ilm_hr_default', sound: 'default', defaultVibrateTimings: true } },
-      apns: { payload: { aps: { sound: 'default', badge } } },
+      android: {
+        // High priority wakes the phone from Doze so the OS shows it while the app is closed.
+        priority: 'high',
+        ttl: 24 * 60 * 60 * 1000,
+        notification: {
+          channelId: 'ilm_hr_default',
+          icon: 'ic_notification',
+          color: '#1F7DB3',
+          sound: 'default',
+          defaultVibrateTimings: true,
+          notificationPriority: 'PRIORITY_HIGH',
+          visibility: 'public',
+        },
+      },
+      apns: {
+        headers: { 'apns-priority': '10', 'apns-push-type': 'alert' },
+        payload: { aps: { alert: { title, body }, sound: 'default', badge } },
+      },
     });
     return res.responses.map((r) => ({ ok: r.success, code: r.error?.code }));
   };
@@ -63,23 +79,42 @@ export function setPushTransport(fn) {
   transport = fn;
 }
 
-/** Sends a push to every device of a user. Never throws – a failed push must not break the request. */
+/**
+ * Sends a push to every device of a user. Never throws – a failed push must not break the request.
+ * Resolves to a summary ({ enabled, devices, sent, failed: [{ platform, code }] }) used by the test endpoint and logs.
+ */
 export async function pushToUser(userId, { title, body, data = {} }) {
+  const summary = { enabled: false, devices: 0, sent: 0, failed: [] };
   try {
     const send = await getTransport();
-    if (!send) return;
-    const rows = await all('SELECT token FROM device_tokens WHERE user_id = ?', userId);
-    if (!rows.length) return;
+    if (!send) return summary;
+    summary.enabled = true;
+    const rows = await all('SELECT token, platform FROM device_tokens WHERE user_id = ?', userId);
+    summary.devices = rows.length;
+    if (!rows.length) {
+      // Common reason for "the notification is in the app but never reached the phone".
+      console.warn(`Push skipped: user ${userId} has no registered device (they must open the app once while signed in)`);
+      return summary;
+    }
     const { unread } = await get('SELECT COUNT(*) AS unread FROM notifications WHERE user_id = ? AND is_read = 0', userId);
     const tokens = rows.map((r) => r.token);
     // FCM data values must be strings.
     const strData = Object.fromEntries(Object.entries(data).map(([k, v]) => [k, String(v)]));
-    const results = await send({ tokens, title, body, data: strData, badge: unread });
+    const results = await send({ tokens, title, body, data: strData, badge: Number(unread) });
+    results.forEach((r, i) => {
+      if (r?.ok) summary.sent++;
+      else summary.failed.push({ platform: rows[i].platform, code: r?.code ?? 'unknown' });
+    });
+    if (summary.failed.length) {
+      console.warn(`Push to user ${userId}: ${summary.sent}/${tokens.length} delivered to FCM, failures: ${summary.failed.map((f) => `${f.platform}:${f.code}`).join(', ')}`);
+    }
     const dead = tokens.filter((_, i) => !results[i]?.ok && DEAD_TOKEN_CODES.has(results[i]?.code));
     if (dead.length) await run(`DELETE FROM device_tokens WHERE token IN (${dead.map(() => '?').join(',')})`, ...dead);
   } catch (err) {
-    console.error('Push notification failed:', err.message);
+    console.error(`Push notification to user ${userId} failed:`, err.message);
+    summary.failed.push({ platform: 'all', code: err.code ?? err.message });
   }
+  return summary;
 }
 
 // ---- Device registration ----

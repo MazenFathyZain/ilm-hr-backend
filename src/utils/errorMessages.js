@@ -53,6 +53,9 @@ const PATTERNS = [
   [/^check_out_time must be after check_in_time$/, 'يجب أن يكون وقت الانصراف بعد وقت الحضور'],
   [/^work_end must be after work_start$/, 'يجب أن يكون موعد نهاية العمل بعد موعد بدايته'],
   [/^check_in_time is required when check_out_time is set$/, 'يجب إدخال وقت الحضور عند إدخال وقت الانصراف'],
+  [/^from must be on or before to$/, 'تاريخ البداية يجب أن يكون قبل تاريخ النهاية أو مساويًا له'],
+  [/^Date range cannot exceed 366 days$/, 'الفترة المحددة لا يمكن أن تتجاوز ٣٦٦ يومًا'],
+  [/^hourly_rate must be greater than zero for hourly employees$/, 'يجب إدخال أجر الساعة (أكبر من صفر) للموظف المحاسَب بالساعة'],
 
   // Requests & leave
   [/^Insufficient (annual|casual) leave balance: (\d+) day\(s\) available, (\d+) requested$/,

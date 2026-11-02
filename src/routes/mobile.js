@@ -13,7 +13,7 @@ import { ownPayslip } from '../services/payroll.js';
 import {
   cancelOwnRequest, createRequest, findRequest, leaveBalances, listOwnRequests, listRequests, reviewRequest,
 } from '../services/requests.js';
-import { registerDevice, unregisterDevice } from '../services/push.js';
+import { pushToUser, registerDevice, unregisterDevice } from '../services/push.js';
 import { getSettings } from '../services/settings.js';
 import { changeOwnPassword, directory, findUser, removeAvatar, setAvatar, updateOwnProfile, verifyCredentials } from '../services/users.js';
 import { forbidden, notFound, unauthorized } from '../utils/errors.js';
@@ -141,6 +141,15 @@ router.delete('/devices', async (req, res) => {
   requireFields(req.body ?? {}, ['token']);
   await unregisterDevice(req.user.id, String(req.body.token));
   ok(res, null, 'Device removed');
+});
+// Sends a test push to the caller's phones and reports what happened (Firebase enabled?, devices, FCM errors).
+router.post('/devices/test', async (req, res) => {
+  const result = await pushToUser(req.user.id, {
+    title: 'Ilm HR',
+    body: 'إشعار تجريبي · Test notification',
+    data: { type: 'test' },
+  });
+  ok(res, result);
 });
 
 router.get('/notifications', async (req, res) => ok(res, await listNotifications(req.user.id)));

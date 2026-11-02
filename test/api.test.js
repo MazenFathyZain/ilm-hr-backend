@@ -7,7 +7,7 @@ process.env.UPLOAD_DIR = `${process.env.TMPDIR ?? '/tmp'}/hr-test-uploads`;
 
 const { createApp } = await import('../src/app.js');
 const { reset, seed } = await import('../src/db/seed.js');
-const { closeDb, get: dbGet, initDb } = await import('../src/db/index.js');
+const { closeDb, get: dbGet, run: dbRun, initDb } = await import('../src/db/index.js');
 await initDb();
 await reset();
 await seed();
@@ -143,6 +143,7 @@ describe('roles: managers vs team leaders', () => {
     const res = await call('GET', '/admin/users', { token });
     assert.deepEqual(res.body.data.map((u) => u.email).sort(), ['employee@ilm.test', 'youssef@ilm.test']);
     assert.ok(res.body.data.every((u) => u.basic_salary === undefined), 'salary is hidden from team leaders');
+    assert.ok(res.body.data.every((u) => u.hourly_rate === undefined), 'hourly rates are hidden from team leaders');
     assert.equal((await call('GET', `/admin/users/${await userId('sara@ilm.test')}`, { token })).status, 403);
   });
 
@@ -232,6 +233,37 @@ describe('requests and leave balances', () => {
 });
 
 describe('payroll', () => {
+  test('hourly payslips use completed attendance hours minus time away', async () => {
+    const mgr = await loginAs('manager@ilm.test', 'admin');
+    const created = await call('POST', '/admin/users', { token: mgr, body: {
+      name: 'Hourly Hire', email: 'hourly@ilm.test', password: 'password123', salary_type: 'hourly', hourly_rate: 50,
+    } });
+    assert.equal(created.status, 201);
+    const id = created.body.data.id;
+    assert.equal(created.body.data.salary_type, 'hourly');
+    assert.equal(Number(created.body.data.hourly_rate), 50);
+    const invalid = await call('PATCH', `/admin/users/${id}`, { token: mgr, body: { hourly_rate: 0 } });
+    assert.equal(invalid.status, 400);
+
+    const attendance = await dbRun(
+      'INSERT INTO attendance (user_id, work_date, check_in_at, check_out_at) VALUES (?, ?, ?, ?)',
+      id, '2030-01-03', '2030-01-03T09:00:00.000Z', '2030-01-03T17:00:00.000Z',
+    );
+    await dbRun('INSERT INTO attendance_breaks (attendance_id, left_at, returned_at) VALUES (?, ?, ?)',
+      attendance.lastInsertRowid, '2030-01-03T12:00:00.000Z', '2030-01-03T13:00:00.000Z');
+    const suggested = await call('GET', `/admin/payslips/suggest?user_id=${id}&month=2030-01`, { token: mgr });
+    assert.equal(suggested.status, 200);
+    assert.equal(suggested.body.data.basic_salary, 350);
+    assert.equal(suggested.body.data.basis.worked_hours, 7);
+    assert.equal(suggested.body.data.deductions.absence, 0);
+
+    const saved = await call('PUT', '/admin/payslips', { token: mgr, body: suggested.body.data });
+    assert.equal(saved.status, 200);
+    assert.equal(saved.body.data.salary_type, 'hourly');
+    assert.equal(Number(saved.body.data.hourly_rate), 50);
+    assert.equal(Number(saved.body.data.net_salary), 350);
+  });
+
   test('employees only see published payslips', async () => {
     const mgr = await loginAs('manager@ilm.test', 'admin');
     const id = await userId('youssef@ilm.test');

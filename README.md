@@ -37,6 +37,8 @@ Every in-app notification is also sent as a push notification, which Android and
 3. Restart the API. The log shows `Push notifications: Firebase Cloud Messaging enabled`. Without the key, pushes are silently skipped and in-app notifications still work.
 4. **iOS only:** in Firebase → Project settings → Cloud Messaging, upload an APNs authentication key (`.p8`) from your Apple Developer account.
 
+**Troubleshooting "it is in the notifications screen but never reached the phone":** in the app, open Profile → *Send test notification* (calls `POST /mobile/devices/test`), it says whether the server has Firebase enabled, whether the phone is registered, and whether FCM accepted it. The API log also prints `Push skipped: user N has no registered device` and the FCM error code of every failed push. A phone registers under the account last signed in on it, so testing a leader and an employee on the same phone sends the leader's pushes to whoever is signed in.
+
 ### Moving data from the old SQLite version
 
 ```bash

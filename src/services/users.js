@@ -15,7 +15,7 @@ export const ROLES = ['manager', 'team_leader', 'employee'];
 const BASE_SELECT = `
   SELECT u.id, u.employee_code, u.name, u.email, u.national_id, u.phone, u.job_title, u.branch,
          u.role, u.team_id, t.name AS team_name, t.leader_id AS supervisor_id, s.name AS supervisor_name,
-         u.hire_date, u.basic_salary, u.annual_leave_balance, u.casual_leave_balance, u.is_active, u.avatar_path, u.created_at,
+         u.hire_date, u.basic_salary, u.salary_type, u.hourly_rate, u.annual_leave_balance, u.casual_leave_balance, u.is_active, u.avatar_path, u.created_at,
          u.work_start, u.work_end, u.late_grace_minutes, u.weekend_days
   FROM users u
   LEFT JOIN teams t ON t.id = u.team_id
@@ -47,7 +47,10 @@ function present(row, locs, viewer, settings) {
     locations: locs.get(row.id) ?? [],
     schedule: presentSchedule(row, settings),
   };
-  if (viewer && !isManager(viewer) && viewer.id !== row.id) delete out.basic_salary;
+  if (viewer && !isManager(viewer) && viewer.id !== row.id) {
+    delete out.basic_salary;
+    delete out.hourly_rate;
+  }
   return out;
 }
 
@@ -75,7 +78,7 @@ export async function listUsers(viewer, { search, role, team_id, active } = {}) 
 }
 
 const EDITABLE = ['employee_code', 'name', 'email', 'national_id', 'phone', 'job_title', 'branch', 'role', 'team_id',
-  'hire_date', 'basic_salary', 'annual_leave_balance', 'casual_leave_balance', 'is_active'];
+  'hire_date', 'basic_salary', 'salary_type', 'hourly_rate', 'annual_leave_balance', 'casual_leave_balance', 'is_active'];
 
 async function clean(input) {
   const patch = pick(input, EDITABLE);
@@ -84,6 +87,8 @@ async function clean(input) {
   if (patch.role !== undefined) assertOneOf(patch.role, ROLES, 'role');
   if (patch.hire_date) assertDate(patch.hire_date, 'hire_date');
   if (patch.basic_salary !== undefined) patch.basic_salary = assertNumber(patch.basic_salary, 'basic_salary', { min: 0 });
+  if (patch.salary_type !== undefined) patch.salary_type = assertOneOf(patch.salary_type, ['monthly', 'hourly'], 'salary_type');
+  if (patch.hourly_rate !== undefined) patch.hourly_rate = assertNumber(patch.hourly_rate, 'hourly_rate', { min: 0 });
   for (const k of ['annual_leave_balance', 'casual_leave_balance']) {
     if (patch[k] !== undefined) patch[k] = assertNumber(patch[k], k, { min: 0, max: 365 });
   }
@@ -119,6 +124,7 @@ export async function createUser(input) {
     role: 'employee',
     ...(await clean(input)),
   };
+  if (data.salary_type === 'hourly' && !(data.hourly_rate > 0)) throw badRequest('hourly_rate must be greater than zero for hourly employees');
   await assertUniqueEmail(data.email);
   data.password_hash = await bcrypt.hash(input.password, 10);
 
@@ -143,9 +149,12 @@ async function activeManagerCount(exceptId) {
 }
 
 export async function updateUser(actor, id, input) {
-  const existing = await get('SELECT id, role, is_active FROM users WHERE id = ?', id);
+  const existing = await get('SELECT id, role, is_active, salary_type, hourly_rate FROM users WHERE id = ?', id);
   if (!existing) throw notFound('Employee');
   const patch = await clean(input);
+  if ((patch.salary_type ?? existing.salary_type) === 'hourly' && !((patch.hourly_rate ?? existing.hourly_rate) > 0)) {
+    throw badRequest('hourly_rate must be greater than zero for hourly employees');
+  }
   if (patch.email) await assertUniqueEmail(patch.email, id);
   if (input.password) validatePassword(input.password);
 

@@ -61,7 +61,8 @@ router.patch('/users/:id', managersOnly, async (req, res) => ok(res, await updat
 router.delete('/users/:id', managersOnly, async (req, res) => ok(res, await deactivateUser(req.user, toId(req.params.id)), 'Employee deactivated'));
 router.post('/users/:id/avatar', managersOnly, avatarUpload.single('avatar'), async (req, res) =>
   ok(res, await setAvatar(toId(req.params.id), req.file), 'Photo updated'));
-router.delete('/users/:id/avatar', managersOnly, async (req, res) => ok(res, await removeAvatar(toId(req.params.id)), 'Photo removed'));
+router.delete('/users/:id/avatar', managersOnly, async (req, res) =>
+  ok(res, await removeAvatar(toId(req.params.id)), 'Photo removed'));
 router.put('/users/:id/locations', managersOnly, async (req, res) => {
   const id = toId(req.params.id);
   await findUser(id);

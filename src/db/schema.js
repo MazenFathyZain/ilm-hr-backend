@@ -24,6 +24,8 @@ export const SCHEMA = [
     team_id              INT UNSIGNED NULL,
     hire_date            DATE NULL,
     basic_salary         DECIMAL(12,2) NOT NULL DEFAULT 0,
+    salary_type          ENUM('monthly','hourly') NOT NULL DEFAULT 'monthly',
+    hourly_rate          DECIMAL(12,2) NOT NULL DEFAULT 0,
     annual_leave_balance SMALLINT UNSIGNED NOT NULL DEFAULT 21,
     casual_leave_balance SMALLINT UNSIGNED NOT NULL DEFAULT 7,
     is_active            TINYINT(1) NOT NULL DEFAULT 1,
@@ -146,6 +148,8 @@ export const SCHEMA = [
     user_id          INT UNSIGNED NOT NULL,
     month            CHAR(7) NOT NULL,
     basic_salary     DECIMAL(12,2) NOT NULL DEFAULT 0,
+    salary_type      ENUM('monthly','hourly') NOT NULL DEFAULT 'monthly',
+    hourly_rate      DECIMAL(12,2) NOT NULL DEFAULT 0,
     earnings         TEXT NOT NULL,
     deductions       TEXT NOT NULL,
     total_earnings   DECIMAL(12,2) NOT NULL DEFAULT 0,
@@ -213,6 +217,10 @@ export const MIGRATIONS = [
   'ALTER TABLE users ADD COLUMN IF NOT EXISTS work_end CHAR(5) NULL AFTER work_start',
   'ALTER TABLE users ADD COLUMN IF NOT EXISTS late_grace_minutes SMALLINT UNSIGNED NULL AFTER work_end',
   'ALTER TABLE users ADD COLUMN IF NOT EXISTS weekend_days VARCHAR(32) NULL AFTER late_grace_minutes',
+  "ALTER TABLE users ADD COLUMN IF NOT EXISTS salary_type ENUM('monthly','hourly') NOT NULL DEFAULT 'monthly' AFTER basic_salary",
+  'ALTER TABLE users ADD COLUMN IF NOT EXISTS hourly_rate DECIMAL(12,2) NOT NULL DEFAULT 0 AFTER salary_type',
+  "ALTER TABLE payslips ADD COLUMN IF NOT EXISTS salary_type ENUM('monthly','hourly') NOT NULL DEFAULT 'monthly' AFTER basic_salary",
+  'ALTER TABLE payslips ADD COLUMN IF NOT EXISTS hourly_rate DECIMAL(12,2) NOT NULL DEFAULT 0 AFTER salary_type',
 ];
 
 /** Tables in an order that is safe for deleting/copying with FK checks on. */
