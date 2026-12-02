@@ -3,7 +3,9 @@ import { badRequest, notFound } from '../utils/errors.js';
 import { monthRange } from '../utils/time.js';
 import { assertMonth, assertNumber, assertOneOf, requireFields } from '../utils/validate.js';
 import { monthSummary } from './attendance.js';
+import { summariseLateDeductions } from './lateDeduction.js';
 import { notify } from './notifications.js';
+import { getSettings } from './settings.js';
 
 // Line items mirror the salary screen of the mobile app.
 export const EARNING_KEYS = ['transport_allowance', 'extra_days', 'overtime', 'bonus_kpi', 'living_allowance', 'reward', 'other'];
@@ -76,11 +78,35 @@ export async function suggestPayslip(userId, month) {
     "SELECT COALESCE(SUM(amount), 0) AS a FROM requests WHERE user_id = ? AND type = 'allowance' AND status = 'approved' AND date(COALESCE(start_date, reviewed_at)) BETWEEN ? AND ?",
     userId, from, to,
   )).a;
-  const adj = async (kind) => (await get('SELECT COALESCE(SUM(amount), 0) AS s FROM adjustments WHERE user_id = ? AND kind = ? AND date BETWEEN ? AND ?', userId, kind, from, to)).s;
+  // Only approved entries count; suggested penalties wait for a manager.
+  const adj = async (kind) => (await get("SELECT COALESCE(SUM(amount), 0) AS s FROM adjustments WHERE user_id = ? AND kind = ? AND status = 'approved' AND date BETWEEN ? AND ?", userId, kind, from, to)).s;
+  const pendingPenalties = await get(
+    "SELECT COUNT(*) AS count, COALESCE(SUM(amount), 0) AS amount FROM adjustments WHERE user_id = ? AND kind = 'penalty' AND status = 'pending' AND date BETWEEN ? AND ?",
+    userId, from, to,
+  );
 
   const isHourly = user.salary_type === 'hourly';
+
+  // Unworked time from late arrivals (monthly employees), read from the values stored on each attendance day (one
+  // row per day, so regenerating a payslip never counts a day twice). Hourly employees are paid only for the time
+  // between check-in and check-out, so late time is already unpaid and nothing more is deducted from them (no grace
+  // credit either). This is separate from disciplinary penalties, which stay manual adjustments.
+  const settings = await getSettings();
+  const lateEnabled = settings.auto_late_deduction !== false;
+  const lateApplies = lateEnabled && !isHourly;
+  const lateRecords = lateApplies ? await all(
+    `SELECT work_date, check_in_at, scheduled_start_at, actual_late_minutes, grace_period_minutes, deductible_late_minutes, hourly_rate, late_deduction
+     FROM attendance WHERE user_id = ? AND work_date BETWEEN ? AND ? AND check_in_at IS NOT NULL`,
+    userId, from, to,
+  ) : [];
+  const late = summariseLateDeductions(lateRecords);
+
   const earnings = normaliseItems({ overtime: isHourly ? 0 : round2(overtimeHours * hourly), reward: await adj('reward'), other: allowances }, EARNING_KEYS, 'earnings');
-  const deductions = normaliseItems({ absence: isHourly ? 0 : round2(summary.absent_days * daily), penalties: await adj('penalty') }, DEDUCTION_KEYS, 'deductions');
+  const deductions = normaliseItems({
+    late: late.total_deduction,
+    absence: isHourly ? 0 : round2(summary.absent_days * daily),
+    penalties: await adj('penalty'),
+  }, DEDUCTION_KEYS, 'deductions');
   return {
     user_id: userId,
     month,
@@ -91,7 +117,9 @@ export async function suggestPayslip(userId, month) {
     deductions,
     basis: { absent_days: summary.absent_days, late_days: summary.late_days, overtime_hours: overtimeHours,
       daily_rate: isHourly ? 0 : round2(daily), worked_hours: isHourly ? round2(workedHours) : summary.worked_hours,
-      hourly_rate: isHourly ? Number(user.hourly_rate) : round2(hourly) },
+      hourly_rate: isHourly ? Number(user.hourly_rate) : round2(hourly),
+      late: { enabled: lateEnabled, applies: lateApplies, paid_by_actual_time: isHourly, ...late },
+      pending_penalties: { count: Number(pendingPenalties.count), amount: round2(Number(pendingPenalties.amount)) } },
   };
 }
 

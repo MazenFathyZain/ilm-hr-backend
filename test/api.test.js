@@ -262,6 +262,157 @@ describe('payroll', () => {
     assert.equal(saved.body.data.salary_type, 'hourly');
     assert.equal(Number(saved.body.data.hourly_rate), 50);
     assert.equal(Number(saved.body.data.net_salary), 350);
+
+    const reward = await call('POST', '/admin/adjustments', { token: mgr, body: { user_id: id, kind: 'reward', hours: 10, amount: 1, reason: 'Extra shift', date: '2030-01-10' } });
+    assert.equal(reward.status, 201);
+    assert.equal(Number(reward.body.data.amount), 500);
+    assert.equal(Number(reward.body.data.hours), 10);
+    const rewarded = await call('GET', `/admin/payslips/suggest?user_id=${id}&month=2030-01`, { token: mgr });
+    assert.equal(rewarded.body.data.earnings.reward, 500);
+    const monthly = await call('POST', '/admin/adjustments', { token: mgr, body: { user_id: await userId('youssef@ilm.test'), kind: 'reward', hours: 2, reason: 'x', date: '2030-01-10' } });
+    assert.equal(monthly.status, 400);
+  });
+
+  test('late minutes beyond the grace period are deducted once, from stored attendance values', async () => {
+    const mgr = await loginAs('manager@ilm.test', 'admin');
+    // 13500 ÷ 30 days ÷ 9 paid hours = 50 per hour. Company day starts 09:00 with 15 minutes grace.
+    const created = await call('POST', '/admin/users', { token: mgr, body: { name: 'Late Monthly', email: 'late-monthly@ilm.test', password: 'password123', basic_salary: 13500 } });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const id = created.body.data.id;
+    const day = async (date, checkIn) => call('PUT', '/admin/attendance', { token: mgr, body: { user_id: id, work_date: date, check_in_time: checkIn, check_out_time: '18:00' } });
+
+    const first = await day('2030-02-04', '09:20');
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    const row = await lookup('SELECT * FROM attendance WHERE user_id = ? AND work_date = ?', id, '2030-02-04');
+    assert.equal(row.actual_late_minutes, 20);
+    assert.equal(row.grace_period_minutes, 15);
+    assert.equal(row.deductible_late_minutes, 5);
+    assert.equal(Number(row.hourly_rate), 50);
+    assert.equal(Number(row.late_deduction), 4.17);
+    assert.equal(row.scheduled_start_at, '2030-02-04T07:00:00.000Z'); // 09:00 Cairo
+    await day('2030-02-05', '10:00'); // 60 late → 45 deductible → 37.50
+    await day('2030-02-06', '09:10'); // within grace → 0
+
+    const suggest = async () => (await call('GET', `/admin/payslips/suggest?user_id=${id}&month=2030-02`, { token: mgr })).body.data;
+    const s = await suggest();
+    assert.equal(s.deductions.late, 41.67);
+    assert.equal(s.deductions.penalties, 0, 'lateness never creates a disciplinary penalty');
+    assert.equal(s.basis.late.total_deductible_late_minutes, 50);
+    assert.deepEqual(s.basis.late.days.map((d) => d.date), ['2030-02-04', '2030-02-05', '2030-02-06']);
+
+    // Saving the same day again, regenerating and recalculating never adds a second deduction.
+    await day('2030-02-04', '09:20');
+    assert.equal((await suggest()).deductions.late, 41.67);
+    const saved = await call('PUT', '/admin/payslips', { token: mgr, body: s });
+    assert.equal(Number(saved.body.data.deductions.late), 41.67);
+    assert.equal(Number(saved.body.data.net_salary), 13500 - 41.67);
+
+    // A later schedule change does not rewrite a stored day when it is corrected.
+    await call('PATCH', `/admin/users/${id}`, { token: mgr, body: { work_start: '08:00' } });
+    await day('2030-02-04', '09:20');
+    assert.equal(Number((await lookup('SELECT late_deduction FROM attendance WHERE user_id = ? AND work_date = ?', id, '2030-02-04')).late_deduction), 4.17);
+
+    // The switch in settings turns the deduction off (the stored values stay for when it is turned back on).
+    assert.equal((await call('PATCH', '/admin/settings', { token: mgr, body: { auto_late_deduction: false } })).status, 200);
+    const off = await suggest();
+    assert.equal(off.deductions.late, 0);
+    assert.equal(off.basis.late.enabled, false);
+    await call('PATCH', '/admin/settings', { token: mgr, body: { auto_late_deduction: true } });
+    assert.equal((await suggest()).deductions.late, 41.67);
+  });
+
+  test('repeated lateness suggests penalties that count only after a manager approves them', async () => {
+    const mgr = await loginAs('manager@ilm.test', 'admin');
+    // 15000 ÷ 30 = 500 per day. Default tiers: 3rd late = ¼ day, 4th = ½ day, 5th+ = 1 day.
+    const created = await call('POST', '/admin/users', { token: mgr, body: { name: 'Often Late', email: 'often-late@ilm.test', password: 'password123', basic_salary: 15000 } });
+    const id = created.body.data.id;
+    const day = (date, checkIn = '09:30') => call('PUT', '/admin/attendance', { token: mgr, body: { user_id: id, work_date: date, check_in_time: checkIn, check_out_time: '18:00' } });
+    const autoRows = () => call('GET', `/admin/adjustments?user_id=${id}`, { token: mgr }).then((r) => r.body.data.filter((a) => a.source === 'late_auto'));
+    const suggest = () => call('GET', `/admin/payslips/suggest?user_id=${id}&month=2030-03`, { token: mgr }).then((r) => r.body.data);
+
+    await day('2030-03-04');
+    await day('2030-03-05');
+    await day('2030-03-06', '09:10'); // within grace: not a lateness
+    assert.equal((await autoRows()).length, 0, 'two late days → no penalty yet');
+    await day('2030-03-07');
+    await day('2030-03-10', '10:15');
+
+    let rows = await autoRows();
+    assert.deepEqual(rows.map((a) => [a.date, a.status, Number(a.days), Number(a.amount)]).sort(), [
+      ['2030-03-07', 'pending', 0.25, 125],
+      ['2030-03-10', 'pending', 0.5, 250],
+    ]);
+    assert.match(rows.find((a) => a.date === '2030-03-10').reason, /رقم 4.*75 دقيقة.*نصف يوم/);
+
+    // Suggested penalties are not in the salary yet and the employee does not see them.
+    let s = await suggest();
+    assert.equal(s.deductions.penalties, 0);
+    assert.deepEqual(s.basis.pending_penalties, { count: 2, amount: 375 });
+    const token = await loginAs('often-late@ilm.test');
+    assert.equal((await call('GET', '/mobile/penalties-rewards', { token })).body.data.length, 0);
+
+    // Saving the same days again never creates a second penalty.
+    await day('2030-03-07');
+    await day('2030-03-10', '10:15');
+    assert.equal((await autoRows()).length, 2);
+
+    const first = rows.find((a) => a.date === '2030-03-07');
+    const second = rows.find((a) => a.date === '2030-03-10');
+    const approved = await call('PATCH', `/admin/adjustments/${first.id}/approve`, { token: mgr });
+    assert.equal(approved.status, 200);
+    assert.equal(approved.body.data.status, 'approved');
+    assert.equal(approved.body.data.reviewed_by_name, 'خالد عبد الحميد');
+    assert.equal((await call('PATCH', `/admin/adjustments/${first.id}/approve`, { token: mgr })).status, 409, 'already reviewed');
+    assert.equal((await call('PATCH', `/admin/adjustments/${second.id}/reject`, { token: mgr })).body.data.status, 'rejected');
+
+    s = await suggest();
+    assert.equal(s.deductions.penalties, 125);
+    assert.deepEqual(s.basis.pending_penalties, { count: 0, amount: 0 });
+    assert.deepEqual((await call('GET', '/mobile/penalties-rewards', { token })).body.data.map((a) => Number(a.amount)), [125]);
+    const notice = await lookup("SELECT title FROM notifications WHERE user_id = ? AND type = 'penalty' ORDER BY id DESC LIMIT 1", id);
+    assert.ok(notice, 'the employee is notified when a penalty is approved');
+
+    // Decisions are final: correcting an earlier day leaves approved/rejected penalties as they are,
+    // and a rejected day is not suggested again.
+    await day('2030-03-04', '09:00');
+    await day('2030-03-10', '10:15');
+    rows = await autoRows();
+    assert.deepEqual(rows.map((a) => [a.date, a.status]).sort(), [['2030-03-07', 'approved'], ['2030-03-10', 'rejected']]);
+
+    // Deleting an automatic penalty keeps it as rejected, so it is not suggested again.
+    await day('2030-03-11', '09:40');
+    await day('2030-03-12', '09:40');
+    rows = await autoRows();
+    const extra = rows.filter((a) => a.status === 'pending');
+    assert.equal(extra.length, 2);
+    await call('DELETE', `/admin/adjustments/${extra[0].id}`, { token: mgr });
+    await day(extra[0].date, '09:40');
+    assert.equal((await autoRows()).find((a) => a.id === extra[0].id).status, 'rejected');
+
+    // Turning the feature off removes suggestions that were not decided yet.
+    await call('PATCH', '/admin/settings', { token: mgr, body: { late_penalty_enabled: false } });
+    await day('2030-03-12', '09:40');
+    assert.equal((await autoRows()).filter((a) => a.status === 'pending').length, 0);
+    await call('PATCH', '/admin/settings', { token: mgr, body: { late_penalty_enabled: true } });
+
+    // Tier settings are validated.
+    assert.equal((await call('PATCH', '/admin/settings', { token: mgr, body: { late_penalty_tiers: [{ count: 3, days: 1 }, { count: 3, days: 2 }] } })).status, 400);
+    const custom = await call('PATCH', '/admin/settings', { token: mgr, body: { late_penalty_tiers: [{ count: 6, days: 2 }, { count: 2, days: 0.5 }] } });
+    assert.deepEqual(custom.body.data.late_penalty_tiers, [{ count: 2, days: 0.5 }, { count: 6, days: 2 }]);
+    await call('PATCH', '/admin/settings', { token: mgr, body: { late_penalty_tiers: [{ count: 3, days: 0.25 }, { count: 4, days: 0.5 }, { count: 5, days: 1 }] } });
+  });
+
+  test('hourly employees are paid for actual worked time only: no grace credit and no extra late deduction', async () => {
+    const mgr = await loginAs('manager@ilm.test', 'admin');
+    const created = await call('POST', '/admin/users', { token: mgr, body: { name: 'Late Hourly', email: 'late-hourly@ilm.test', password: 'password123', salary_type: 'hourly', hourly_rate: 50 } });
+    const id = created.body.data.id;
+    // Shift starts 09:00; 10:00 → 17:00 = 7 hours worked, one hour late.
+    await call('PUT', '/admin/attendance', { token: mgr, body: { user_id: id, work_date: '2030-02-04', check_in_time: '10:00', check_out_time: '17:00' } });
+    const s = (await call('GET', `/admin/payslips/suggest?user_id=${id}&month=2030-02`, { token: mgr })).body.data;
+    assert.equal(s.basic_salary, 350); // 7 h × 50: the late hour is simply not paid
+    assert.equal(s.deductions.late, 0); // nothing deducted on top of that
+    assert.equal(s.basis.late.applies, false);
+    assert.equal(s.basis.late.paid_by_actual_time, true);
   });
 
   test('employees only see published payslips', async () => {

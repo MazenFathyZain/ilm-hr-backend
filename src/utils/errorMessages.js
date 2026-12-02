@@ -14,6 +14,7 @@ const FIELDS = {
   from: 'من تاريخ', to: 'إلى تاريخ', work_start: 'بداية العمل', work_end: 'نهاية العمل',
   late_grace_minutes: 'فترة السماح', default_annual_leave: 'الإجازات الاعتيادية الافتراضية',
   default_casual_leave: 'الإجازات العارضة الافتراضية', timezone: 'المنطقة الزمنية', currency: 'العملة',
+  standard_daily_hours: 'ساعات العمل اليومية',
 };
 const field = (f) => FIELDS[f] ?? f;
 const fields = (list) => list.split(',').map((f) => field(f.trim())).join('، ');
@@ -55,6 +56,7 @@ const PATTERNS = [
   [/^check_in_time is required when check_out_time is set$/, 'يجب إدخال وقت الحضور عند إدخال وقت الانصراف'],
   [/^from must be on or before to$/, 'تاريخ البداية يجب أن يكون قبل تاريخ النهاية أو مساويًا له'],
   [/^Date range cannot exceed 366 days$/, 'الفترة المحددة لا يمكن أن تتجاوز ٣٦٦ يومًا'],
+  [/^hours can only be used for hourly employees with an hourly rate$/, 'المكافأة أو الجزاء بالساعات متاح فقط للموظف المحاسَب بالساعة وله أجر ساعة'],
   [/^hourly_rate must be greater than zero for hourly employees$/, 'يجب إدخال أجر الساعة (أكبر من صفر) للموظف المحاسَب بالساعة'],
 
   // Requests & leave
@@ -92,6 +94,10 @@ const PATTERNS = [
   [/^required_documents must be a list of names$/, 'قائمة المستندات المطلوبة غير صحيحة'],
   [/^Unknown setting: (.+)$/, (m) => `إعداد غير معروف: ${m[1]}`],
   [/^auto_checkout_on_leave must be true or false$/, 'قيمة الانصراف التلقائي غير صحيحة'],
+  [/^auto_late_deduction must be true or false$/, 'قيمة خصم التأخير التلقائي غير صحيحة'],
+  [/^late_penalty_enabled must be true or false$/, 'قيمة جزاءات التأخير التلقائية غير صحيحة'],
+  [/^late_penalty_tiers must be a list of \{ count, days \} with different counts$/, 'شرائح جزاءات التأخير غير صحيحة: لكل شريحة رقم مرة مختلف (1-31) وعدد أيام أكبر من صفر'],
+  [/^Only pending penalties can be reviewed$/, 'هذا الجزاء تمت مراجعته بالفعل'],
 
   // Generic validation
   [/^Missing required field\(s\): (.+)$/, (m) => `يرجى إدخال: ${fields(m[1])}`],

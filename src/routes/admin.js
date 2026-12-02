@@ -5,7 +5,7 @@ import { Router } from 'express';
 import { authenticate, leadersAndManagers, managersOnly, signToken } from '../middleware/auth.js';
 import { avatarUpload } from '../middleware/upload.js';
 import { assertCanSupervise } from '../services/access.js';
-import { createAdjustment, deleteAdjustment, listAdjustments } from '../services/adjustments.js';
+import { createAdjustment, deleteAdjustment, listAdjustments, reviewAdjustment } from '../services/adjustments.js';
 import { dailyBoard, history, listAttendance, upsertRecord } from '../services/attendance.js';
 import { adminOverview } from '../services/dashboard.js';
 import { addDocument, deleteDocument, documentFile, listDocuments, reviewDocument } from '../services/documents.js';
@@ -118,6 +118,9 @@ router.delete('/payslips/:id', managersOnly, async (req, res) => { await deleteP
 // ---- Penalties & rewards (managers only) ----
 router.get('/adjustments', managersOnly, async (req, res) => ok(res, await listAdjustments(req.query)));
 router.post('/adjustments', managersOnly, async (req, res) => created(res, await createAdjustment(req.user, req.body ?? {}), 'Saved'));
+// Suggested (automatic) penalties: only approved ones count in the salary.
+router.patch('/adjustments/:id/approve', managersOnly, async (req, res) => ok(res, await reviewAdjustment(req.user, toId(req.params.id), 'approved'), 'Penalty approved'));
+router.patch('/adjustments/:id/reject', managersOnly, async (req, res) => ok(res, await reviewAdjustment(req.user, toId(req.params.id), 'rejected'), 'Penalty rejected'));
 router.delete('/adjustments/:id', managersOnly, async (req, res) => { await deleteAdjustment(toId(req.params.id)); ok(res, null, 'Deleted'); });
 
 // ---- Appointment documents (managers only) ----

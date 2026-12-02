@@ -30,6 +30,22 @@ const VALIDATORS = {
   },
   currency: (v) => { if (typeof v !== 'string' || !v.trim()) throw badRequest('currency is required'); return v.trim(); },
   auto_checkout_on_leave: (v) => { if (typeof v !== 'boolean') throw badRequest('auto_checkout_on_leave must be true or false'); return v; },
+  auto_late_deduction: (v) => { if (typeof v !== 'boolean') throw badRequest('auto_late_deduction must be true or false'); return v; },
+  standard_daily_hours: (v) => assertNumber(v, 'standard_daily_hours', { min: 1, max: 24 }),
+  late_penalty_enabled: (v) => { if (typeof v !== 'boolean') throw badRequest('late_penalty_enabled must be true or false'); return v; },
+  late_penalty_tiers: (v) => {
+    const bad = () => badRequest('late_penalty_tiers must be a list of { count, days } with different counts');
+    if (!Array.isArray(v) || v.length > 20) throw bad();
+    const tiers = v.map((t) => {
+      if (!t || typeof t !== 'object') throw bad();
+      const count = Number(t.count);
+      const days = Number(t.days);
+      if (!Number.isInteger(count) || count < 1 || count > 31 || !Number.isFinite(days) || days <= 0 || days > 30) throw bad();
+      return { count, days };
+    });
+    if (new Set(tiers.map((t) => t.count)).size !== tiers.length) throw bad();
+    return tiers.sort((a, b) => a.count - b.count);
+  },
 };
 
 export async function updateSettings(patch) {

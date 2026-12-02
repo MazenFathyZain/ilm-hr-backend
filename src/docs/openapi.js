@@ -221,7 +221,8 @@ export const openApiSpec = {
       },
       Adjustment: {
         type: 'object',
-        properties: { user_id: { type: 'integer' }, kind: { type: 'string', enum: ['penalty', 'reward'] }, amount: { type: 'number' }, reason: { type: 'string' }, date: { type: 'string', format: 'date' } },
+        properties: { user_id: { type: 'integer' }, kind: { type: 'string', enum: ['penalty', 'reward'] }, amount: { type: 'number' },
+          hours: { type: 'number', nullable: true, description: 'Hourly employees only: amount = hours × hourly_rate (amount is then ignored)' }, reason: { type: 'string' }, date: { type: 'string', format: 'date' } },
       },
       Document: {
         type: 'object',
@@ -236,7 +237,7 @@ export const openApiSpec = {
           company_name: { type: 'string' }, timezone: { type: 'string', example: 'Africa/Cairo' }, work_start: { type: 'string', example: '09:00' },
           work_end: { type: 'string', example: '17:00' }, late_grace_minutes: { type: 'integer' }, weekend_days: { type: 'array', items: { type: 'integer' }, example: [5, 6] },
           default_annual_leave: { type: 'integer' }, default_casual_leave: { type: 'integer' }, required_documents: { type: 'array', items: { type: 'string' } },
-          currency: { type: 'string' }, auto_checkout_on_leave: { type: 'boolean' },
+          currency: { type: 'string' }, auto_checkout_on_leave: { type: 'boolean' }, auto_late_deduction: { type: 'boolean', description: 'Deduct pay for late minutes beyond the grace period (unworked time, not a penalty)' }, standard_daily_hours: { type: 'number', example: 9 }, late_penalty_enabled: { type: 'boolean', description: 'Suggest a disciplinary penalty for repeated lateness (each one needs a manager approval)' }, late_penalty_tiers: { type: 'array', items: { type: 'object', properties: { count: { type: 'integer', description: 'Nth lateness of the month' }, days: { type: 'number', description: 'Penalty in days of pay' } } }, example: [{ count: 3, days: 0.25 }, { count: 4, days: 0.5 }, { count: 5, days: 1 }] },
         },
       },
     },
@@ -402,10 +403,12 @@ export const openApiSpec = {
       delete: op(`${A} – Payroll`, 'Delete payslip', { params: [idParam()], errs: [401, 403, 404] }),
     },
     '/api/admin/adjustments': {
-      get: op(`${A} – Payroll`, 'Penalties & rewards', { params: [q('user_id'), q('kind'), q('from'), q('to')] }),
+      get: op(`${A} – Payroll`, 'Penalties & rewards (pending suggestions first)', { params: [q('user_id'), q('kind'), q('from'), q('to'), q('status', { type: 'string', enum: ['approved', 'pending', 'rejected'] })] }),
       post: op(`${A} – Payroll`, 'Add penalty / reward (employee is notified)', { requestBody: body(ref('Adjustment')) }),
     },
-    '/api/admin/adjustments/{id}': { delete: op(`${A} – Payroll`, 'Delete penalty / reward', { params: [idParam()], errs: [401, 403, 404] }) },
+    '/api/admin/adjustments/{id}': { delete: op(`${A} – Payroll`, 'Delete penalty / reward (an automatic penalty is kept as rejected so it is not suggested again)', { params: [idParam()], errs: [401, 403, 404] }) },
+    '/api/admin/adjustments/{id}/approve': { patch: op(`${A} – Payroll`, 'Approve a suggested lateness penalty: it then counts in the salary and the employee is notified', { params: [idParam()], errs: [401, 403, 404, 409] }) },
+    '/api/admin/adjustments/{id}/reject': { patch: op(`${A} – Payroll`, 'Reject a suggested lateness penalty: it is not counted and not suggested again', { params: [idParam()], errs: [401, 403, 404, 409] }) },
     '/api/admin/documents': {
       get: op(A, 'Appointment documents (manager)', { params: [q('user_id'), q('status')], response: ok(listOf('Document')) }),
       post: op(A, 'Request an extra document from an employee (manager)', { requestBody: body({ type: 'object', properties: { user_id: { type: 'integer' }, title: { type: 'string' } } }), errs: [400, 401, 403, 404, 409] }),

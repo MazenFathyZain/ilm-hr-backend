@@ -9,6 +9,8 @@ import { holidaySet, isWorkingDay, workingDaysBetween } from './calendar.js';
 import { assignedLocations } from './locations.js';
 import { notify } from './notifications.js';
 import { applySchedule, employeeSettings } from './schedule.js';
+import { syncLatePenalties } from './adjustments.js';
+import { calculateLateDeduction, effectiveHourlyRate, scheduledStartFor } from './lateDeduction.js';
 import { getSettings } from './settings.js';
 
 const RECORD_SELECT = `
@@ -46,6 +48,45 @@ export function lateMinutesFor(localMinutes, settings) {
   const start = timeToMinutes(settings.work_start);
   return localMinutes > start + Number(settings.late_grace_minutes) ? localMinutes - start : 0;
 }
+
+/**
+ * Lateness + unworked-time deduction for a check-in, as columns for the attendance row.
+ * When a record is recalculated (manager correction) the shift start, grace period and hourly rate that applied
+ * on that day are reused, so a later schedule or salary change does not rewrite past days.
+ */
+async function lateColumns(userId, workDate, checkInAt, settings, existing) {
+  let workStart = settings.work_start;
+  let grace = Number(settings.late_grace_minutes);
+  let rate;
+  if (existing?.scheduled_start_at && existing.grace_period_minutes != null && existing.hourly_rate != null) {
+    workStart = zonedParts(new Date(existing.scheduled_start_at), settings.timezone).time;
+    grace = Number(existing.grace_period_minutes);
+    rate = Number(existing.hourly_rate);
+  } else {
+    const user = await get('SELECT salary_type, hourly_rate, basic_salary FROM users WHERE id = ?', userId);
+    rate = effectiveHourlyRate(user, settings.standard_daily_hours);
+  }
+  const calc = calculateLateDeduction({
+    scheduledStartAt: scheduledStartFor(workDate, workStart, checkInAt, settings.timezone),
+    checkInAt, gracePeriodMinutes: grace, hourlyRate: rate,
+  });
+  return {
+    // Kept with its existing meaning: minutes late when beyond the grace period, otherwise 0.
+    late_minutes: calc.deductible_late_minutes > 0 ? calc.actual_late_minutes : 0,
+    scheduled_start_at: calc.scheduled_start_at,
+    actual_late_minutes: calc.actual_late_minutes,
+    grace_period_minutes: calc.grace_period_minutes,
+    deductible_late_minutes: calc.deductible_late_minutes,
+    hourly_rate: calc.hourly_rate,
+    late_deduction: calc.late_deduction,
+  };
+}
+
+const LATE_COLS = ['late_minutes', 'scheduled_start_at', 'actual_late_minutes', 'grace_period_minutes', 'deductible_late_minutes', 'hourly_rate', 'late_deduction'];
+const LATE_INSERT = LATE_COLS.join(', ');
+const LATE_PLACEHOLDERS = LATE_COLS.map(() => '?').join(', ');
+const LATE_UPDATE = LATE_COLS.map((c) => `${c} = VALUES(${c})`).join(', ');
+const lateValues = (cols) => LATE_COLS.map((c) => cols[c]);
 
 /**
  * Finds the nearest assigned location and whether the coordinates fall inside its radius.
@@ -119,15 +160,16 @@ export async function checkIn(userId, body) {
     });
     return todayStatus(userId);
   }
-  const late = lateMinutesFor(local.minutes, settings);
+  const late = await lateColumns(userId, local.date, now.toISOString(), settings, null);
   await run(
-    `INSERT INTO attendance (user_id, work_date, check_in_at, check_in_location_id, check_in_lat, check_in_lng, late_minutes)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO attendance (user_id, work_date, check_in_at, check_in_location_id, check_in_lat, check_in_lng, ${LATE_INSERT})
+     VALUES (?, ?, ?, ?, ?, ?, ${LATE_PLACEHOLDERS})
      ON DUPLICATE KEY UPDATE check_in_at = VALUES(check_in_at),
        check_in_location_id = VALUES(check_in_location_id), check_in_lat = VALUES(check_in_lat),
-       check_in_lng = VALUES(check_in_lng), late_minutes = VALUES(late_minutes)`,
-    userId, local.date, now.toISOString(), location.id, lat, lng, late,
+       check_in_lng = VALUES(check_in_lng), ${LATE_UPDATE}`,
+    userId, local.date, now.toISOString(), location.id, lat, lng, ...lateValues(late),
   );
+  await syncLatePenalties(userId, local.date);
   return todayStatus(userId);
 }
 
@@ -331,16 +373,20 @@ export async function upsertRecord(actor, body) {
 
   if (!inTime) {
     await run('DELETE FROM attendance WHERE user_id = ? AND work_date = ?', userId, date);
+    await syncLatePenalties(userId, date);
     return null;
   }
   const checkInAt = zonedToUtcIso(date, inTime, settings.timezone);
   const checkOutAt = outTime ? zonedToUtcIso(date, outTime, settings.timezone) : null;
+  const existing = await get('SELECT * FROM attendance WHERE user_id = ? AND work_date = ?', userId, date);
+  const late = await lateColumns(userId, date, checkInAt, settings, existing);
   await run(
-    `INSERT INTO attendance (user_id, work_date, check_in_at, check_out_at, check_out_method, late_minutes, note, edited_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO attendance (user_id, work_date, check_in_at, check_out_at, check_out_method, note, edited_by, ${LATE_INSERT})
+     VALUES (?, ?, ?, ?, ?, ?, ?, ${LATE_PLACEHOLDERS})
      ON DUPLICATE KEY UPDATE check_in_at = VALUES(check_in_at), check_out_at = VALUES(check_out_at), check_out_method = VALUES(check_out_method),
-       late_minutes = VALUES(late_minutes), note = VALUES(note), edited_by = VALUES(edited_by)`,
-    userId, date, checkInAt, checkOutAt, checkOutAt ? 'admin' : null, lateMinutesFor(timeToMinutes(inTime), settings), body.note ?? null, actor.id,
+       note = VALUES(note), edited_by = VALUES(edited_by), ${LATE_UPDATE}`,
+    userId, date, checkInAt, checkOutAt, checkOutAt ? 'admin' : null, body.note ?? null, actor.id, ...lateValues(late),
   );
+  await syncLatePenalties(userId, date);
   return present(await get(`${RECORD_SELECT} WHERE a.user_id = ? AND a.work_date = ?`, userId, date), settings.timezone);
 }

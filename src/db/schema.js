@@ -135,6 +135,7 @@ export const SCHEMA = [
     user_id    INT UNSIGNED NOT NULL,
     kind       ENUM('penalty','reward') NOT NULL,
     amount     DECIMAL(12,2) NOT NULL DEFAULT 0,
+    hours      DECIMAL(8,2) NULL,
     reason     VARCHAR(500) NOT NULL,
     date       DATE NOT NULL,
     created_by INT UNSIGNED NULL,
@@ -221,6 +222,26 @@ export const MIGRATIONS = [
   'ALTER TABLE users ADD COLUMN IF NOT EXISTS hourly_rate DECIMAL(12,2) NOT NULL DEFAULT 0 AFTER salary_type',
   "ALTER TABLE payslips ADD COLUMN IF NOT EXISTS salary_type ENUM('monthly','hourly') NOT NULL DEFAULT 'monthly' AFTER basic_salary",
   'ALTER TABLE payslips ADD COLUMN IF NOT EXISTS hourly_rate DECIMAL(12,2) NOT NULL DEFAULT 0 AFTER salary_type',
+  // Rewards/penalties given in hours (hourly employees): amount = hours × hourly rate at the time.
+  'ALTER TABLE adjustments ADD COLUMN IF NOT EXISTS hours DECIMAL(8,2) NULL AFTER amount',
+  // Late-arrival deduction snapshot per attendance day (NULL = not calculated, e.g. older records).
+  // Stored once per (user, day) row, so recalculating overwrites the values instead of adding a second deduction.
+  'ALTER TABLE attendance ADD COLUMN IF NOT EXISTS scheduled_start_at DATETIME(3) NULL AFTER late_minutes',
+  'ALTER TABLE attendance ADD COLUMN IF NOT EXISTS actual_late_minutes INT UNSIGNED NULL AFTER scheduled_start_at',
+  'ALTER TABLE attendance ADD COLUMN IF NOT EXISTS grace_period_minutes SMALLINT UNSIGNED NULL AFTER actual_late_minutes',
+  'ALTER TABLE attendance ADD COLUMN IF NOT EXISTS deductible_late_minutes INT UNSIGNED NULL AFTER grace_period_minutes',
+  'ALTER TABLE attendance ADD COLUMN IF NOT EXISTS hourly_rate DECIMAL(12,4) NULL AFTER deductible_late_minutes',
+  'ALTER TABLE attendance ADD COLUMN IF NOT EXISTS late_deduction DECIMAL(12,2) NULL AFTER hourly_rate',
+  // Penalties suggested automatically for repeated lateness wait for a manager's approval ('pending');
+  // only 'approved' entries count in the salary. Manual entries are approved when they are created.
+  "ALTER TABLE adjustments ADD COLUMN IF NOT EXISTS status ENUM('approved','pending','rejected') NOT NULL DEFAULT 'approved' AFTER date",
+  "ALTER TABLE adjustments ADD COLUMN IF NOT EXISTS source ENUM('manual','late_auto') NOT NULL DEFAULT 'manual' AFTER status",
+  'ALTER TABLE adjustments ADD COLUMN IF NOT EXISTS days DECIMAL(5,2) NULL AFTER hours',
+  // One automatic penalty per employee and day at most (NULL for manual entries).
+  'ALTER TABLE adjustments ADD COLUMN IF NOT EXISTS auto_key VARCHAR(64) NULL AFTER source',
+  'ALTER TABLE adjustments ADD UNIQUE INDEX IF NOT EXISTS uq_adj_auto_key (auto_key)',
+  'ALTER TABLE adjustments ADD COLUMN IF NOT EXISTS reviewed_by INT UNSIGNED NULL AFTER created_by',
+  'ALTER TABLE adjustments ADD COLUMN IF NOT EXISTS reviewed_at DATETIME(3) NULL AFTER reviewed_by',
 ];
 
 /** Tables in an order that is safe for deleting/copying with FK checks on. */

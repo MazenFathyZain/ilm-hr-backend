@@ -17,6 +17,13 @@ export const DEFAULT_SETTINGS = {
   currency: 'EGP',
   // Check the employee out automatically when the app reports they left all of their assigned locations.
   auto_checkout_on_leave: true,
+  // Deduct pay for late minutes beyond the grace period (unworked time, not a disciplinary penalty).
+  auto_late_deduction: true,
+  // Paid hours per working day (break included); used to turn a monthly salary into an hourly rate.
+  standard_daily_hours: 9,
+  // Suggest a disciplinary penalty for the Nth lateness of a month (in days of pay); a manager approves each one.
+  late_penalty_enabled: true,
+  late_penalty_tiers: [{ count: 3, days: 0.25 }, { count: 4, days: 0.5 }, { count: 5, days: 1 }],
 };
 
 // Return DATE columns as 'YYYY-MM-DD' and DATETIME columns as UTC ISO strings ('…Z'),
