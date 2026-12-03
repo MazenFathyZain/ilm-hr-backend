@@ -95,7 +95,7 @@ export async function suggestPayslip(userId, month) {
   const lateEnabled = settings.auto_late_deduction !== false;
   const lateApplies = lateEnabled && !isHourly;
   const lateRecords = lateApplies ? await all(
-    `SELECT work_date, check_in_at, scheduled_start_at, actual_late_minutes, grace_period_minutes, deductible_late_minutes, hourly_rate, late_deduction
+    `SELECT work_date, check_in_at, scheduled_start_at, actual_late_minutes, grace_period_minutes, deductible_late_minutes, hourly_rate, late_deduction, late_excused, late_excuse_reason
      FROM attendance WHERE user_id = ? AND work_date BETWEEN ? AND ? AND check_in_at IS NOT NULL`,
     userId, from, to,
   ) : [];

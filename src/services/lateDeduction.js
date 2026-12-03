@@ -97,15 +97,20 @@ export function summariseLateDeductions(records) {
       deductible_late_minutes: Number(r.deductible_late_minutes),
       hourly_rate: Number(r.hourly_rate),
       late_deduction: Number(r.late_deduction),
+      excused: Boolean(Number(r.late_excused)),
+      excuse_reason: r.late_excuse_reason ?? null,
     });
   }
   days.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  // Days a manager excused are listed (marked excused) but deduct nothing.
+  const counted = days.filter((d) => !d.excused);
   return {
     days: days.filter((d) => d.actual_late_minutes > 0),
-    late_days: days.filter((d) => d.deductible_late_minutes > 0).length,
-    total_actual_late_minutes: days.reduce((s, d) => s + d.actual_late_minutes, 0),
-    total_deductible_late_minutes: days.reduce((s, d) => s + d.deductible_late_minutes, 0),
+    late_days: counted.filter((d) => d.deductible_late_minutes > 0).length,
+    excused_days: days.filter((d) => d.excused && d.actual_late_minutes > 0).length,
+    total_actual_late_minutes: counted.reduce((s, d) => s + d.actual_late_minutes, 0),
+    total_deductible_late_minutes: counted.reduce((s, d) => s + d.deductible_late_minutes, 0),
     // The sum of the (already rounded) daily amounts, so the total always equals the lines shown.
-    total_deduction: roundMoney(days.reduce((s, d) => s + d.late_deduction, 0)),
+    total_deduction: roundMoney(counted.reduce((s, d) => s + d.late_deduction, 0)),
   };
 }

@@ -15,14 +15,15 @@ import { getSettings } from './settings.js';
 
 const RECORD_SELECT = `
   SELECT a.*, u.name AS user_name, u.employee_code, u.team_id, u.avatar_path, t.name AS team_name,
-         li.name AS check_in_location, lo.name AS check_out_location,
+         li.name AS check_in_location, lo.name AS check_out_location, ex.name AS late_excused_by_name,
          (SELECT COALESCE(SUM(TIMESTAMPDIFF(SECOND, b.left_at, b.returned_at)), 0)
             FROM attendance_breaks b WHERE b.attendance_id = a.id AND b.returned_at IS NOT NULL) AS away_seconds
   FROM attendance a
   JOIN users u ON u.id = a.user_id
   LEFT JOIN teams t ON t.id = u.team_id
   LEFT JOIN locations li ON li.id = a.check_in_location_id
-  LEFT JOIN locations lo ON lo.id = a.check_out_location_id`;
+  LEFT JOIN locations lo ON lo.id = a.check_out_location_id
+  LEFT JOIN users ex ON ex.id = a.late_excused_by`;
 
 function present(rec, tz) {
   if (!rec) return null;
@@ -38,6 +39,7 @@ function present(rec, tz) {
     check_in_time: local(rec.check_in_at),
     check_out_time: local(rec.check_out_at),
     is_late: rec.late_minutes > 0,
+    late_excused: Boolean(Number(rec.late_excused)),
     left_location: rec.check_out_method === 'left_location',
     away_minutes: away,
     worked_minutes: worked,
@@ -285,7 +287,7 @@ export async function monthSummary(userId, month) {
     month,
     working_days: (await workingDaysBetween(from, to, settings)).length,
     present_days: attended.size,
-    late_days: records.filter((r) => r.late_minutes > 0).length,
+    late_days: records.filter((r) => r.late_minutes > 0 && !Number(r.late_excused)).length,
     total_late_minutes: records.reduce((s, r) => s + r.late_minutes, 0),
     absent_days: absent.length,
     absent_dates: absent,
@@ -389,4 +391,31 @@ export async function upsertRecord(actor, body) {
   );
   await syncLatePenalties(userId, date);
   return present(await get(`${RECORD_SELECT} WHERE a.user_id = ? AND a.work_date = ?`, userId, date), settings.timezone);
+}
+
+/**
+ * Excuse (or un-excuse) one late day of an employee. An excused day keeps its recorded lateness but has no late
+ * deduction in the payroll and does not count towards the monthly lateness penalties. Pending automatic penalties
+ * of the month are recalculated; penalties a manager already approved or rejected are left as they are.
+ */
+export async function excuseLate(actor, body) {
+  requireFields(body, ['user_id', 'work_date']);
+  const userId = Number(body.user_id);
+  const date = assertDate(body.work_date, 'work_date');
+  const excused = body.excused !== false && body.excused !== 'false';
+  const reason = body.reason == null ? null : String(body.reason).trim().slice(0, 255) || null;
+  const rec = await get('SELECT id, late_minutes, actual_late_minutes FROM attendance WHERE user_id = ? AND work_date = ?', userId, date);
+  if (!rec) throw notFound('Attendance record');
+  if (excused) {
+    if (!(Number(rec.late_minutes) > 0 || Number(rec.actual_late_minutes) > 0)) throw badRequest('This day has no lateness to excuse');
+    await run(
+      'UPDATE attendance SET late_excused = 1, late_excused_by = ?, late_excused_at = ?, late_excuse_reason = ? WHERE id = ?',
+      actor.id, new Date(), reason, rec.id,
+    );
+  } else {
+    await run('UPDATE attendance SET late_excused = 0, late_excused_by = NULL, late_excused_at = NULL, late_excuse_reason = NULL WHERE id = ?', rec.id);
+  }
+  await syncLatePenalties(userId, date);
+  const settings = await employeeSettings(userId);
+  return present(await get(`${RECORD_SELECT} WHERE a.id = ?`, rec.id), settings.timezone);
 }

@@ -81,7 +81,7 @@ export async function syncLatePenalties(userId, workDate) {
   if (!user) return;
   const lateDays = settings.late_penalty_enabled === false ? [] : await all(
     `SELECT work_date AS date, actual_late_minutes FROM attendance
-     WHERE user_id = ? AND work_date BETWEEN ? AND ? AND check_in_at IS NOT NULL AND deductible_late_minutes > 0`,
+     WHERE user_id = ? AND work_date BETWEEN ? AND ? AND check_in_at IS NOT NULL AND deductible_late_minutes > 0 AND late_excused = 0`,
     userId, from, to,
   );
   const plan = planLatePenalties(lateDays, settings.late_penalty_tiers, dailyPayFor(user, settings.standard_daily_hours));

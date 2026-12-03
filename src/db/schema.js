@@ -242,6 +242,12 @@ export const MIGRATIONS = [
   'ALTER TABLE adjustments ADD UNIQUE INDEX IF NOT EXISTS uq_adj_auto_key (auto_key)',
   'ALTER TABLE adjustments ADD COLUMN IF NOT EXISTS reviewed_by INT UNSIGNED NULL AFTER created_by',
   'ALTER TABLE adjustments ADD COLUMN IF NOT EXISTS reviewed_at DATETIME(3) NULL AFTER reviewed_by',
+  // A manager can excuse one late day: no late deduction for it and it does not count towards lateness penalties.
+  // Manual attendance edits never touch these columns, so the excuse survives a corrected check-in time.
+  'ALTER TABLE attendance ADD COLUMN IF NOT EXISTS late_excused TINYINT(1) NOT NULL DEFAULT 0 AFTER late_deduction',
+  'ALTER TABLE attendance ADD COLUMN IF NOT EXISTS late_excused_by INT UNSIGNED NULL AFTER late_excused',
+  'ALTER TABLE attendance ADD COLUMN IF NOT EXISTS late_excused_at DATETIME(3) NULL AFTER late_excused_by',
+  'ALTER TABLE attendance ADD COLUMN IF NOT EXISTS late_excuse_reason VARCHAR(255) NULL AFTER late_excused_at',
 ];
 
 /** Tables in an order that is safe for deleting/copying with FK checks on. */

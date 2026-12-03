@@ -6,7 +6,7 @@ import { authenticate, leadersAndManagers, managersOnly, signToken } from '../mi
 import { avatarUpload } from '../middleware/upload.js';
 import { assertCanSupervise } from '../services/access.js';
 import { createAdjustment, deleteAdjustment, listAdjustments, reviewAdjustment } from '../services/adjustments.js';
-import { dailyBoard, history, listAttendance, upsertRecord } from '../services/attendance.js';
+import { dailyBoard, excuseLate, history, listAttendance, upsertRecord } from '../services/attendance.js';
 import { adminOverview } from '../services/dashboard.js';
 import { addDocument, deleteDocument, documentFile, listDocuments, reviewDocument } from '../services/documents.js';
 import { createLocation, deleteLocation, findLocation, listLocations, updateLocation } from '../services/locations.js';
@@ -88,6 +88,7 @@ router.delete('/locations/:id', managersOnly, async (req, res) => { await delete
 router.get('/attendance', async (req, res) => ok(res, await listAttendance(req.user, req.query)));
 router.get('/attendance/board', async (req, res) => ok(res, await dailyBoard(req.user, req.query.date)));
 router.put('/attendance', managersOnly, async (req, res) => ok(res, await upsertRecord(req.user, req.body ?? {}), 'Attendance saved'));
+router.put('/attendance/late-excuse', managersOnly, async (req, res) => ok(res, await excuseLate(req.user, req.body ?? {}), 'Late excuse saved'));
 router.get('/attendance/export', async (req, res) => {
   const rows = await listAttendance(req.user, req.query);
   const cols = ['work_date', 'employee_code', 'user_name', 'team_name', 'check_in_time', 'check_in_location',

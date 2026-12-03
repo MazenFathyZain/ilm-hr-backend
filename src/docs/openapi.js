@@ -152,6 +152,8 @@ export const openApiSpec = {
           check_in_location: { type: 'string' }, check_out_location: { type: 'string', nullable: true },
           late_minutes: { type: 'integer' }, is_late: { type: 'boolean' }, worked_minutes: { type: 'integer', nullable: true, description: 'Time away (breaks) excluded' }, note: { type: 'string', nullable: true },
           check_out_method: { type: 'string', enum: ['manual', 'left_location', 'admin'], nullable: true }, left_location: { type: 'boolean' }, away_minutes: { type: 'integer' },
+          late_excused: { type: 'boolean', description: 'A manager excused this late day' }, late_excused_by_name: { type: 'string', nullable: true },
+          late_excused_at: { type: 'string', format: 'date-time', nullable: true }, late_excuse_reason: { type: 'string', nullable: true },
         },
       },
       TodayStatus: {
@@ -380,6 +382,13 @@ export const openApiSpec = {
       get: op(A, 'Attendance records', { params: [q('from', { type: 'string', format: 'date' }), q('to', { type: 'string', format: 'date' }), q('user_id', { type: 'integer' }), q('team_id', { type: 'integer' }), q('late_only', { type: 'string', enum: ['true'] })], response: ok(listOf('AttendanceRecord')) }),
       put: op(A, 'Correct / create / remove a record (manager)', {
         requestBody: body({ type: 'object', required: ['user_id', 'work_date'], properties: { user_id: { type: 'integer' }, work_date: { type: 'string', format: 'date' }, check_in_time: { type: 'string', example: '09:05', description: 'Omit to delete the record' }, check_out_time: { type: 'string', example: '17:10' }, note: { type: 'string' } } }),
+        errs: [400, 401, 403, 404],
+      }),
+    },
+    '/api/admin/attendance/late-excuse': {
+      put: op(A, 'Excuse one late day (manager): no late deduction and it does not count towards lateness penalties. Send excused: false to undo.', {
+        requestBody: body({ type: 'object', required: ['user_id', 'work_date'], properties: { user_id: { type: 'integer' }, work_date: { type: 'string', format: 'date' }, excused: { type: 'boolean', default: true }, reason: { type: 'string', maxLength: 255 } } }),
+        response: ok(ref('AttendanceRecord')),
         errs: [400, 401, 403, 404],
       }),
     },

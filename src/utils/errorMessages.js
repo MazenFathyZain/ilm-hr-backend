@@ -21,7 +21,7 @@ const fields = (list) => list.split(',').map((f) => field(f.trim())).join('، ')
 
 const RESOURCES = {
   Employee: 'الموظف', Team: 'الفريق', Request: 'الطلب', Location: 'الموقع', File: 'الملف', Document: 'المستند',
-  Payslip: 'قسيمة الراتب', 'Penalty/reward': 'الجزاء أو المكافأة', Resource: 'العنصر', Endpoint: 'الرابط',
+  Payslip: 'قسيمة الراتب', 'Penalty/reward': 'الجزاء أو المكافأة', 'Attendance record': 'سجل الحضور', Resource: 'العنصر', Endpoint: 'الرابط',
 };
 
 const STATUS_AR = { approved: 'تمت الموافقة عليه', rejected: 'تم رفضه', cancelled: 'تم إلغاؤه', pending: 'قيد المراجعة' };
@@ -98,6 +98,7 @@ const PATTERNS = [
   [/^late_penalty_enabled must be true or false$/, 'قيمة جزاءات التأخير التلقائية غير صحيحة'],
   [/^late_penalty_tiers must be a list of \{ count, days \} with different counts$/, 'شرائح جزاءات التأخير غير صحيحة: لكل شريحة رقم مرة مختلف (1-31) وعدد أيام أكبر من صفر'],
   [/^Only pending penalties can be reviewed$/, 'هذا الجزاء تمت مراجعته بالفعل'],
+  [/^This day has no lateness to excuse$/, 'لا يوجد تأخير في هذا اليوم لإعفائه منه'],
 
   // Generic validation
   [/^Missing required field\(s\): (.+)$/, (m) => `يرجى إدخال: ${fields(m[1])}`],

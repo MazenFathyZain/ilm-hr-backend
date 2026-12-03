@@ -402,6 +402,54 @@ describe('payroll', () => {
     await call('PATCH', '/admin/settings', { token: mgr, body: { late_penalty_tiers: [{ count: 3, days: 0.25 }, { count: 4, days: 0.5 }, { count: 5, days: 1 }] } });
   });
 
+  test('a manager can excuse one late day: no deduction, not counted for penalties, and it can be undone', async () => {
+    const mgr = await loginAs('manager@ilm.test', 'admin');
+    // 13500 ÷ 30 ÷ 9 = 50 per hour; 13500 ÷ 30 = 450 per day.
+    const created = await call('POST', '/admin/users', { token: mgr, body: { name: 'Excused Late', email: 'excused-late@ilm.test', password: 'password123', basic_salary: 13500 } });
+    const id = created.body.data.id;
+    const day = (date, checkIn = '10:00') => call('PUT', '/admin/attendance', { token: mgr, body: { user_id: id, work_date: date, check_in_time: checkIn, check_out_time: '18:00' } });
+    const excuse = (date, body = {}) => call('PUT', '/admin/attendance/late-excuse', { token: mgr, body: { user_id: id, work_date: date, ...body } });
+    const suggest = () => call('GET', `/admin/payslips/suggest?user_id=${id}&month=2030-04`, { token: mgr }).then((r) => r.body.data);
+    const pending = () => call('GET', `/admin/adjustments?user_id=${id}`, { token: mgr })
+      .then((r) => r.body.data.filter((a) => a.source === 'late_auto' && a.status === 'pending').map((a) => a.date).sort());
+
+    // Three late days, 60 minutes each → 45 deductible each = 37.50 per day; the 3rd one gets a quarter-day penalty.
+    await day('2030-04-01'); await day('2030-04-02'); await day('2030-04-03');
+    assert.equal((await suggest()).deductions.late, 112.5);
+    assert.deepEqual(await pending(), ['2030-04-03']);
+
+    const res = await excuse('2030-04-02', { reason: 'Hospital visit' });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.data.late_excused, true);
+    assert.equal(res.body.data.late_excuse_reason, 'Hospital visit');
+    assert.ok(res.body.data.late_excused_by_name);
+    assert.equal(res.body.data.late_minutes, 60, 'the recorded lateness is kept');
+
+    const s = await suggest();
+    assert.equal(s.deductions.late, 75);
+    assert.equal(s.basis.late.excused_days, 1);
+    assert.equal(s.basis.late.days.find((d) => d.date === '2030-04-02').excused, true);
+    assert.deepEqual(await pending(), [], 'only two counted late days left → no penalty');
+
+    // Correcting the check-in time keeps the excuse.
+    await day('2030-04-02', '10:30');
+    assert.equal((await suggest()).deductions.late, 75);
+
+    // Undo.
+    assert.equal((await excuse('2030-04-02', { excused: false })).body.data.late_excused, false);
+    assert.equal((await suggest()).deductions.late, 137.5); // 10:30 → 75 deductible minutes = 62.50
+    assert.deepEqual(await pending(), ['2030-04-03']);
+
+    // Errors: no record, a day without lateness, employees cannot do it.
+    assert.equal((await excuse('2030-04-20')).status, 404);
+    await day('2030-04-06', '09:00');
+    const notLate = await excuse('2030-04-06');
+    assert.equal(notLate.status, 400);
+    const emp = await loginAs('youssef@ilm.test');
+    const denied = await call('PUT', '/admin/attendance/late-excuse', { token: emp, body: { user_id: id, work_date: '2030-04-01' } });
+    assert.ok([401, 403].includes(denied.status));
+  });
+
   test('hourly employees are paid for actual worked time only: no grace credit and no extra late deduction', async () => {
     const mgr = await loginAs('manager@ilm.test', 'admin');
     const created = await call('POST', '/admin/users', { token: mgr, body: { name: 'Late Hourly', email: 'late-hourly@ilm.test', password: 'password123', salary_type: 'hourly', hourly_rate: 50 } });
